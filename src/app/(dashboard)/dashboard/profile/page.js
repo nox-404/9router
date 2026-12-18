@@ -643,6 +643,21 @@ export default function ProfilePage() {
     }
   };
 
+  const updateRedactRequestDetails = async (enabled) => {
+    try {
+      const res = await fetch("/api/settings", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ redactRequestDetails: enabled }),
+      });
+      if (res.ok) {
+        setSettings(prev => ({ ...prev, redactRequestDetails: enabled }));
+      }
+    } catch (err) {
+      console.error("Failed to update redactRequestDetails:", err);
+    }
+  };
+
   const reloadSettings = async () => {
     try {
       const res = await fetch("/api/settings");
@@ -734,6 +749,7 @@ export default function ProfilePage() {
   };
 
   const observabilityEnabled = settings.enableObservability === true;
+  const redactRequestDetails = settings.redactRequestDetails !== false;
 
   const handleShutdown = async () => {
     setIsShuttingDown(true);
@@ -1613,6 +1629,19 @@ export default function ProfilePage() {
             <Toggle
               checked={observabilityEnabled}
               onChange={updateObservabilityEnabled}
+              disabled={loading}
+            />
+          </div>
+          <div className="flex items-start sm:items-center justify-between gap-4 pt-4 mt-4 border-t border-border">
+            <div className="flex-1 min-w-0">
+              <p className="font-medium text-sm sm:text-base">Redact Payloads</p>
+              <p className="text-xs sm:text-sm text-text-muted">
+                Hide request and response bodies in the logs view, keeping only metadata
+              </p>
+            </div>
+            <Toggle
+              checked={redactRequestDetails}
+              onChange={updateRedactRequestDetails}
               disabled={loading}
             />
           </div>

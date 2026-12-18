@@ -1,18 +1,9 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
-// Mirror the redaction logic from src/app/api/usage/request-details/route.js
-// so we can test it in isolation.
-function redactDetails(details) {
-  return (details || []).map((d) => {
-    const redacted = { ...d };
-    for (const key of ["request", "providerRequest", "providerResponse", "response"]) {
-      if (redacted[key] !== undefined) {
-        redacted[key] = { redacted: true };
-      }
-    }
-    return redacted;
-  });
-}
+const settings = { redactRequestDetails: undefined };
+vi.mock("@/lib/localDb", () => ({ getSettings: async () => settings }));
+
+const { redactDetails, shouldRedactRequestDetails } = await import("../../src/lib/requestDetailsRedaction.js");
 
 describe("request-details redaction", () => {
   it("removes conversation payloads but keeps metadata", () => {
@@ -50,5 +41,39 @@ describe("request-details redaction", () => {
     expect(out.id).toBe("x");
     expect(out.status).toBe("error");
     expect(out.latency).toEqual({ total: 100 });
+  });
+});
+
+describe("shouldRedactRequestDetails", () => {
+  const originalEnv = process.env.REDACT_REQUEST_DETAILS;
+
+  beforeEach(() => {
+    delete process.env.REDACT_REQUEST_DETAILS;
+    settings.redactRequestDetails = undefined;
+  });
+
+  afterEach(() => {
+    if (originalEnv === undefined) delete process.env.REDACT_REQUEST_DETAILS;
+    else process.env.REDACT_REQUEST_DETAILS = originalEnv;
+  });
+
+  it("redacts by default", async () => {
+    expect(await shouldRedactRequestDetails()).toBe(true);
+  });
+
+  it("follows the dashboard setting", async () => {
+    settings.redactRequestDetails = false;
+    expect(await shouldRedactRequestDetails()).toBe(false);
+    settings.redactRequestDetails = true;
+    expect(await shouldRedactRequestDetails()).toBe(true);
+  });
+
+  it("lets the env var override the setting", async () => {
+    settings.redactRequestDetails = true;
+    process.env.REDACT_REQUEST_DETAILS = "false";
+    expect(await shouldRedactRequestDetails()).toBe(false);
+    settings.redactRequestDetails = false;
+    process.env.REDACT_REQUEST_DETAILS = "true";
+    expect(await shouldRedactRequestDetails()).toBe(true);
   });
 });
