@@ -3,6 +3,7 @@
 import { useState, useEffect, useCallback } from "react";
 import Card from "@/shared/components/Card";
 import Button from "@/shared/components/Button";
+import Badge from "@/shared/components/Badge";
 import Drawer from "@/shared/components/Drawer";
 import Pagination from "@/shared/components/Pagination";
 import { cn } from "@/shared/utils/cn";
@@ -57,27 +58,35 @@ function getProviderName(providerId, cache) {
   return providerConfig?.name || providerId;
 }
 
-function CollapsibleSection({ title, children, defaultOpen = false, icon = null }) {
+function CollapsibleSection({ title, children, defaultOpen = false, icon = null, actions = null }) {
   const [isOpen, setIsOpen] = useState(defaultOpen);
   
   return (
     <div className="border border-black/5 dark:border-white/5 rounded-lg overflow-hidden">
-      <button 
-        type="button"
+      <div
         onClick={() => setIsOpen(!isOpen)}
-        className="w-full flex items-center justify-between p-3 bg-black/[0.02] dark:bg-white/[0.02] hover:bg-black/[0.04] dark:hover:bg-white/[0.04] transition-colors"
+        className="flex items-center gap-2 p-3 cursor-pointer bg-black/[0.02] dark:bg-white/[0.02] hover:bg-black/[0.04] dark:hover:bg-white/[0.04] transition-colors"
       >
-        <div className="flex items-center gap-2">
+        <button
+          type="button"
+          aria-expanded={isOpen}
+          className="flex-1 min-w-0 flex items-center gap-2 text-left"
+        >
           {icon && <span className="material-symbols-outlined text-[18px] text-text-muted">{icon}</span>}
-          <span className="font-semibold text-sm text-text-main">{title}</span>
-        </div>
-        <span className={cn(
+          <span className="font-semibold text-sm text-text-main truncate">{title}</span>
+        </button>
+        {actions && (
+          <div className="flex items-center gap-2 shrink-0" onClick={(e) => e.stopPropagation()}>
+            {actions}
+          </div>
+        )}
+        <span aria-hidden="true" className={cn(
           "material-symbols-outlined text-[20px] text-text-muted transition-transform duration-200",
           isOpen ? "rotate-90" : ""
         )}>
           chevron_right
         </span>
-      </button>
+      </div>
       
       {isOpen && (
         <div className="p-4 border-t border-black/5 dark:border-white/5">
@@ -85,6 +94,27 @@ function CollapsibleSection({ title, children, defaultOpen = false, icon = null 
         </div>
       )}
     </div>
+  );
+}
+
+// Stored payloads above the size limit only keep a preview; open the full JSON.
+function RawActions({ detailId, field, value }) {
+  if (!value?._truncated) return null;
+  const kb = Math.ceil((value._originalSize || 0) / 1024);
+  const url = `/api/usage/request-details/${encodeURIComponent(detailId)}/raw?field=${field}`;
+  return (
+    <>
+      <Badge size="sm" variant="warning">Truncated · {kb.toLocaleString()} KB</Badge>
+      <Button
+        variant="secondary"
+        size="xs"
+        icon="open_in_new"
+        title="Open the full payload in a new tab"
+        onClick={() => window.open(url, "_blank", "noopener,noreferrer")}
+      >
+        Raw
+      </Button>
+    </>
   );
 }
 
@@ -444,14 +474,18 @@ export default function RequestDetailsTab() {
             )}
 
             <div className="space-y-4">
-              <CollapsibleSection title="1. Client Request (Input)" defaultOpen={true} icon="input">
+              <CollapsibleSection title="1. Client Request (Input)" defaultOpen={true} icon="input"
+                actions={<RawActions detailId={selectedDetail.id} field="request" value={selectedDetail.request} />}
+              >
                 <pre className="max-h-[300px] max-w-full overflow-auto rounded-lg border border-black/5 bg-black/5 p-3 font-mono text-xs text-text-main dark:border-white/5 dark:bg-white/5 sm:p-4">
                   {JSON.stringify(selectedDetail.request, null, 2)}
                 </pre>
               </CollapsibleSection>
 
               {selectedDetail.providerRequest && (
-                <CollapsibleSection title="2. Provider Request (Translated)" icon="translate">
+                <CollapsibleSection title="2. Provider Request (Translated)" icon="translate"
+                  actions={<RawActions detailId={selectedDetail.id} field="providerRequest" value={selectedDetail.providerRequest} />}
+                >
                   <pre className="max-h-[300px] max-w-full overflow-auto rounded-lg border border-black/5 bg-black/5 p-3 font-mono text-xs text-text-main dark:border-white/5 dark:bg-white/5 sm:p-4">
                     {JSON.stringify(selectedDetail.providerRequest, null, 2)}
                   </pre>
@@ -459,7 +493,9 @@ export default function RequestDetailsTab() {
               )}
 
               {selectedDetail.providerResponse && (
-                <CollapsibleSection title="3. Provider Response (Raw)" icon="data_object">
+                <CollapsibleSection title="3. Provider Response (Raw)" icon="data_object"
+                  actions={<RawActions detailId={selectedDetail.id} field="providerResponse" value={selectedDetail.providerResponse} />}
+                >
                   <pre className="max-h-[300px] max-w-full overflow-auto rounded-lg border border-black/5 bg-black/5 p-3 font-mono text-xs text-text-main dark:border-white/5 dark:bg-white/5 sm:p-4">
                     {typeof selectedDetail.providerResponse === 'object'
                       ? JSON.stringify(selectedDetail.providerResponse, null, 2)
@@ -469,7 +505,9 @@ export default function RequestDetailsTab() {
                 </CollapsibleSection>
               )}
               
-              <CollapsibleSection title="4. Client Response (Final)" defaultOpen={true} icon="output">
+              <CollapsibleSection title="4. Client Response (Final)" defaultOpen={true} icon="output"
+                actions={<RawActions detailId={selectedDetail.id} field="response" value={selectedDetail.response} />}
+              >
                 {selectedDetail.response?.thinking && (
                   <div className="mb-4">
                     <h4 className="font-semibold text-text-main mb-2 flex items-center gap-2 text-xs uppercase tracking-wide opacity-70">

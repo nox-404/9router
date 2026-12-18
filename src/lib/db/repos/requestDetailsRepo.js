@@ -77,12 +77,16 @@ function generateDetailId(model) {
   return `${timestamp}-${random}-${modelPart}`;
 }
 
+const RAW_FIELDS = ["request", "providerRequest", "providerResponse", "response"];
+
+// Returns the value to store in `data`, plus the full JSON when it was truncated
+// so it can be kept in requestDetailsRaw for the dashboard's raw view.
 function truncateField(obj, maxSize) {
   const str = JSON.stringify(obj || {});
   if (str.length > maxSize) {
-    return { _truncated: true, _originalSize: str.length, _preview: str.substring(0, 200) };
+    return { value: { _truncated: true, _originalSize: str.length, _preview: str.substring(0, 200) }, raw: str };
   }
-  return obj || {};
+  return { value: obj || {}, raw: null };
 }
 
 async function flushToDatabase() {
@@ -102,6 +106,7 @@ async function flushToDatabase() {
           if (!item.timestamp) item.timestamp = new Date().toISOString();
           if (item.request?.headers) item.request.headers = sanitizeHeaders(item.request.headers);
 
+          const fields = Object.fromEntries(RAW_FIELDS.map((f) => [f, truncateField(item[f], config.maxJsonSize)]));
           const record = {
             id: item.id,
             provider: item.provider || null,
@@ -111,10 +116,10 @@ async function flushToDatabase() {
             status: item.status || null,
             latency: item.latency || {},
             tokens: item.tokens || {},
-            request: truncateField(item.request, config.maxJsonSize),
-            providerRequest: truncateField(item.providerRequest, config.maxJsonSize),
-            providerResponse: truncateField(item.providerResponse, config.maxJsonSize),
-            response: truncateField(item.response, config.maxJsonSize),
+            request: fields.request.value,
+            providerRequest: fields.providerRequest.value,
+            providerResponse: fields.providerResponse.value,
+            response: fields.response.value,
             pxpipe: item.pxpipe || undefined,
           };
 
@@ -122,6 +127,12 @@ async function flushToDatabase() {
             `INSERT INTO requestDetails(id, timestamp, provider, model, connectionId, status, data) VALUES(?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET timestamp = excluded.timestamp, provider = excluded.provider, model = excluded.model, connectionId = excluded.connectionId, status = excluded.status, data = excluded.data`,
             [record.id, record.timestamp, record.provider, record.model, record.connectionId, record.status, stringifyJson(record)]
           );
+
+          db.run(`DELETE FROM requestDetailsRaw WHERE id = ?`, [record.id]);
+          for (const f of RAW_FIELDS) {
+            if (fields[f].raw === null) continue;
+            db.run(`INSERT INTO requestDetailsRaw(id, field, data) VALUES(?, ?, ?)`, [record.id, f, fields[f].raw]);
+          }
         }
 
         const cnt = db.get(`SELECT COUNT(*) as c FROM requestDetails`);
@@ -130,6 +141,7 @@ async function flushToDatabase() {
             `DELETE FROM requestDetails WHERE id IN (SELECT id FROM requestDetails ORDER BY timestamp ASC LIMIT ?)`,
             [cnt.c - config.maxRecords]
           );
+          db.run(`DELETE FROM requestDetailsRaw WHERE id NOT IN (SELECT id FROM requestDetails)`);
         }
       });
     }
@@ -202,6 +214,14 @@ export async function getRequestDetailById(id) {
   const db = await getAdapter();
   const row = db.get(`SELECT data FROM requestDetails WHERE id = ?`, [id]);
   return row ? parseJson(row.data, null) : null;
+}
+
+// Full JSON of a truncated field, or null when it was stored whole (or pruned).
+export async function getRequestDetailRaw(id, field) {
+  if (!RAW_FIELDS.includes(field)) return null;
+  const db = await getAdapter();
+  const row = db.get(`SELECT data FROM requestDetailsRaw WHERE id = ? AND field = ?`, [id, field]);
+  return row ? row.data : null;
 }
 
 const _shutdownHandler = async () => {
