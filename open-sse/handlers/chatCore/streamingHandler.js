@@ -8,6 +8,8 @@ import { buildAbortedResponsesTerminalBytes } from "../../utils/responsesStreamH
 import { buildStreamErrorBytes } from "../../utils/streamHelpers.js";
 import { buildRequestDetail, extractRequestConfig, saveUsageStats, formatDoneLine } from "./requestDetail.js";
 import { saveRequestDetail } from "@/lib/usageDb.js";
+import { estimateQueue } from "@/lib/latencyEstimator.js";
+import { mark, serializeTiming, summarizeTiming, formatTimingPhases } from "../../utils/requestTiming.js";
 import { SSE_HEADERS_CORS as SSE_HEADERS } from "../../utils/sseConstants.js";
 import { upstreamResponseHeaders } from "../../utils/upstreamHeaders.js";
 
@@ -48,7 +50,7 @@ function buildTransformStream({ provider, sourceFormat, targetFormat, userAgent,
 /**
  * Handle streaming response — pipe provider SSE through transform stream to client.
  */
-export async function handleStreamingResponse({ providerResponse, provider, model, sourceFormat, targetFormat, userAgent, body, stream, translatedBody, finalBody, requestStartTime, connectionId, apiKey, clientRawRequest, onRequestSuccess, reqLogger, toolNameMap, customToolNames, streamController, onStreamComplete, onTerminal, streamDetailId, pxpipe, reqTag, log, credentials }) {
+export async function handleStreamingResponse({ providerResponse, provider, model, sourceFormat, targetFormat, userAgent, body, stream, translatedBody, finalBody, requestStartTime, connectionId, apiKey, clientRawRequest, onRequestSuccess, reqLogger, toolNameMap, customToolNames, streamController, onStreamComplete, onTerminal, streamDetailId, pxpipe, reqTag, log, credentials, timing }) {
   if (onRequestSuccess) {
     Promise.resolve()
       .then(onRequestSuccess)
@@ -112,6 +114,7 @@ export async function handleStreamingResponse({ providerResponse, provider, mode
     providerResponse: "[Streaming - raw response not captured]",
     response: { content: "[Streaming in progress...]", thinking: null, type: "streaming" },
     pxpipe,
+    timing: serializeTiming(timing),
     status: "success"
   }, { id: streamDetailId })).catch(err => {
     console.error("[RequestDetail] Failed to save streaming request:", err.message);
@@ -126,10 +129,10 @@ export async function handleStreamingResponse({ providerResponse, provider, mode
 /**
  * Build onStreamComplete callback for streaming usage tracking.
  */
-export function buildOnStreamComplete({ provider, model, connectionId, apiKey, requestStartTime, body, stream, finalBody, translatedBody, clientRawRequest, pxpipe, reqTag, log }) {
+export function buildOnStreamComplete({ provider, model, connectionId, apiKey, requestStartTime, body, stream, finalBody, translatedBody, clientRawRequest, pxpipe, reqTag, log, timing, attempt }) {
   const streamDetailId = `${Date.now()}-${Math.random().toString(36).slice(2, 11)}`;
 
-  const onStreamComplete = (contentObj, usage, ttftAt) => {
+  const onStreamComplete = (contentObj, usage, ttftAt, marks = {}) => {
     const latency = {
       ttft: ttftAt ? ttftAt - requestStartTime : Date.now() - requestStartTime,
       total: Date.now() - requestStartTime
@@ -137,23 +140,41 @@ export function buildOnStreamComplete({ provider, model, connectionId, apiKey, r
     const safeContent = contentObj?.content || "[Empty streaming response]";
     const safeThinking = contentObj?.thinking || null;
 
-    saveRequestDetail(buildRequestDetail({
-      provider, model, connectionId,
-      latency,
-      tokens: usage || { prompt_tokens: 0, completion_tokens: 0 },
-      request: extractRequestConfig(body, stream),
-      providerRequest: finalBody || translatedBody || null,
-      providerResponse: safeContent,
-      response: { content: safeContent, thinking: safeThinking, type: "streaming" },
-      pxpipe,
-      status: "success"
-    }, { id: streamDetailId })).catch(err => {
-      console.error("[RequestDetail] Failed to update streaming content:", err.message);
-    });
+    mark(attempt, "firstByteAt", marks.firstByteAt);
+    mark(attempt, "firstTokenAt", marks.firstTokenAt);
+    mark(attempt, "upstreamEndAt", marks.upstreamEndAt);
+    if (timing) timing.completedAt = Date.now();
+    const storedTiming = serializeTiming(timing);
+    const tokens = usage || { prompt_tokens: 0, completion_tokens: 0 };
 
     // Persist stream usage to DB (no console line; the "📊 done" line below is authoritative)
     saveUsageStats({ provider, model, tokens: usage, connectionId, apiKey, endpoint: clientRawRequest?.endpoint, label: "STREAM USAGE", silent: true });
-    if (log?.line) log.line(reqTag, "📊", formatDoneLine({ usage, latency }));
+
+    // The queue estimate may need to load history first, so the detail and the
+    // done line follow it.
+    estimateQueue({ provider, model, tokens, timing: storedTiming })
+      .catch(() => null)
+      .then((estimate) => {
+        saveRequestDetail(buildRequestDetail({
+          provider, model, connectionId,
+          latency,
+          tokens,
+          request: extractRequestConfig(body, stream),
+          providerRequest: finalBody || translatedBody || null,
+          providerResponse: safeContent,
+          response: { content: safeContent, thinking: safeThinking, type: "streaming" },
+          pxpipe,
+          timing: storedTiming && { ...storedTiming, estimate: estimate || undefined },
+          status: "success"
+        }, { id: streamDetailId })).catch(err => {
+          console.error("[RequestDetail] Failed to update streaming content:", err.message);
+        });
+
+        if (log?.line) {
+          const phases = formatTimingPhases(summarizeTiming(storedTiming), estimate);
+          log.line(reqTag, "📊", formatDoneLine({ usage, latency }) + (phases ? ` · ${phases}` : ""));
+        }
+      });
   };
 
   return { onStreamComplete, streamDetailId };

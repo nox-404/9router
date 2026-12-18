@@ -93,6 +93,7 @@ export function buildRequestDetail(base, overrides = {}) {
     providerResponse: base.providerResponse || null,
     response: base.response || {},
     pxpipe: base.pxpipe || undefined,
+    timing: base.timing || undefined,
     status: base.status || "success",
     ...overrides
   };

@@ -89,6 +89,12 @@ export function createSSEStream(options = {}) {
   let accumulatedContent = "";
   let accumulatedThinking = "";
   let ttftAt = null;
+  // Timeline marks: first streamed text/reasoning and last upstream chunk.
+  let firstTokenAt = null;
+  let lastChunkAt = null;
+  const markFirstToken = () => {
+    if (!firstTokenAt && (accumulatedContent || accumulatedThinking)) firstTokenAt = Date.now();
+  };
   let sseLineCount = 0;
   let sseEmittedCount = 0;
   const eventTypeCounts = {};
@@ -130,10 +136,11 @@ export function createSSEStream(options = {}) {
     }
 
     if (onStreamComplete) {
+      markFirstToken();
       onStreamComplete({
         content: accumulatedContent,
         thinking: accumulatedThinking
-      }, finalUsage, ttftAt);
+      }, finalUsage, ttftAt, { firstByteAt: ttftAt, firstTokenAt, upstreamEndAt: lastChunkAt });
     }
   };
 
@@ -154,6 +161,7 @@ export function createSSEStream(options = {}) {
   return new TransformStream({
     transform(chunk, controller) {
       if (!ttftAt) ttftAt = Date.now();
+      lastChunkAt = Date.now();
       const text = decoder.decode(chunk, { stream: true });
       buffer += text;
       reqLogger?.appendProviderChunk?.(text);
@@ -483,6 +491,7 @@ export function createSSEStream(options = {}) {
           }, PENDING_COMPLETION_FLUSH_MS);
         }
       }
+      markFirstToken();
     },
 
     flush(controller) {

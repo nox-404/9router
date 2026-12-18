@@ -11,6 +11,7 @@ import { handleAntigravityQuotaError, clearAntigravityStrikes } from "../service
 import { getSettings } from "@/lib/localDb";
 import { getModelInfo, getComboModels } from "../services/model.js";
 import { handleChatCore } from "open-sse/handlers/chatCore.js";
+import { runWithRequestTiming } from "open-sse/utils/requestTimingContext.js";
 import { DEFAULT_HEADROOM_URL } from "@/lib/headroom/detect";
 import { getTransform as getPxpipeTransform } from "@/lib/pxpipe/loader.js";
 import { appendPxpipeEvent } from "@/lib/pxpipe/events.js";
@@ -48,7 +49,12 @@ function getClaudeCompactModel({ headers, endpoint }, body) {
  * Supports: OpenAI, Claude, Gemini, OpenAI Responses API formats
  * Format detection and translation handled by translator
  */
-export async function handleChat(request, clientRawRequest = null) {
+// Each client request gets one latency timeline across all its attempts.
+export function handleChat(request, clientRawRequest = null) {
+  return runWithRequestTiming(() => handleChatRequest(request, clientRawRequest));
+}
+
+async function handleChatRequest(request, clientRawRequest = null) {
   let body;
   try {
     body = await request.json();

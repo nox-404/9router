@@ -121,6 +121,7 @@ async function flushToDatabase() {
             providerResponse: fields.providerResponse.value,
             response: fields.response.value,
             pxpipe: item.pxpipe || undefined,
+            timing: item.timing || undefined,
           };
 
           db.run(
